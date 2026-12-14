@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,13 +32,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Home
@@ -53,6 +53,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Checkbox
@@ -92,13 +93,17 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.documentfile.provider.DocumentFile
 import io.github.astromg01.nucleo.core.ai.AiMessage
 import io.github.astromg01.nucleo.core.ai.AiRequest
 import io.github.astromg01.nucleo.ui.chat.ChatCommandParser
 import io.github.astromg01.nucleo.ui.chat.ChatCommandType
+import io.github.astromg01.nucleo.ui.chat.ChatComposer
 import io.github.astromg01.nucleo.ui.chat.ChatCreationIntentParser
+import io.github.astromg01.nucleo.ui.chat.ChatEmptyState
+import io.github.astromg01.nucleo.ui.chat.ChatMessageItem
+import io.github.astromg01.nucleo.ui.chat.ChatTypingIndicator
+import io.github.astromg01.nucleo.ui.chat.DefaultChatSuggestions
 import io.github.astromg01.nucleo.domain.project.ProjectProfile
 import io.github.astromg01.nucleo.data.local.ChatMessageEntity
 import io.github.astromg01.nucleo.data.local.MemoryEntity
@@ -109,7 +114,6 @@ import io.github.astromg01.nucleo.data.settings.ProviderConfiguration
 import io.github.astromg01.nucleo.data.settings.OpenRouterCatalogModel
 import io.github.astromg01.nucleo.data.settings.OpenRouterModelCatalog
 import io.github.astromg01.nucleo.ui.NucleoTheme
-import io.github.astromg01.nucleo.ui.chat.formatChatMarkdown
 import io.github.astromg01.nucleo.ui.lang.LangPlaygroundScreen
 import io.github.astromg01.nucleo.ui.project.ProjectFactoryScreen
 import io.github.astromg01.nucleo.ui.github.GitHubConnectorCard
@@ -622,9 +626,10 @@ private fun ChatScreen(
         }
     }
 
-    // Entering a conversation never triggers a long auto-scroll. The user controls when to jump to the tail.
-    LaunchedEffect(activeSessionId) {
-        listState.scrollToItem(0)
+    // Open a conversation at its newest message and keep following new messages and the typing indicator.
+    LaunchedEffect(activeSessionId, messages.size, sending) {
+        val lastIndex = messages.lastIndex + if (sending) 1 else 0
+        if (lastIndex >= 0) listState.animateScrollToItem(lastIndex)
     }
     LaunchedEffect(Unit) {
         selectedGitHubRepository = githubPreferences.selectedRepository()
@@ -1045,58 +1050,48 @@ private fun ChatScreen(
             }
         }
         if (messages.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
-                    Text(if (creatorMode) "Vamos criar algo" else "Começa por aqui", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        if (creatorMode) "Escolha um formato no Estúdio de conteúdo e gere um primeiro rascunho." else "Pede uma análise, descreve uma funcionalidade ou ativa o contexto de um repositório GitHub para discutir o código.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            ChatEmptyState(
+                suggestions = if (creatorMode) emptyList() else DefaultChatSuggestions,
+                onSuggestion = { suggestion -> draft = suggestion.prompt },
+                modifier = Modifier.weight(1f),
+            )
         } else {
-            if (messages.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.End,
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                    contentPadding = PaddingValues(vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    state = listState,
                 ) {
-                    TextButton(
+                    items(messages, key = { it.id }) { message -> ChatMessageItem(message) }
+                    if (sending) {
+                        item(key = "typing-indicator") { ChatTypingIndicator() }
+                    }
+                }
+                if (listState.canScrollForward) {
+                    FilledTonalIconButton(
                         onClick = {
                             scope.launch {
-                                val lastVisibleIndex = messages.lastIndex
-                                if (lastVisibleIndex >= 0) listState.animateScrollToItem(lastVisibleIndex)
+                                val lastIndex = messages.lastIndex + if (sending) 1 else 0
+                                if (lastIndex >= 0) listState.animateScrollToItem(lastIndex)
                             }
                         },
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).size(36.dp),
                     ) {
-                        Text("↓ Ir para a última mensagem")
+                        Icon(Icons.Outlined.ArrowDownward, contentDescription = "Ir para a última mensagem", modifier = Modifier.size(18.dp))
                     }
                 }
             }
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                state = listState,
-            ) {
-                items(messages, key = { it.id }) { message -> MessageBubble(message) }
-            }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedTextField(
-                value = draft, onValueChange = { draft = it },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text(if (creatorMode) "Pede ajustes, versões ou ideias…" else "Escreve tua ideia…") },
-                maxLines = 5, enabled = !sending && !chatMaintenance,
-            )
-            Button(onClick = { submitMessage(draft, useGitHubContext) }, enabled = draft.isNotBlank() && !sending && !chatMaintenance) {
-                if (sending) CircularProgressIndicator(modifier = Modifier.size(18.dp))
-                else Text("Enviar")
-            }
-        }
+        ChatComposer(
+            draft = draft,
+            onDraftChange = { draft = it },
+            onSend = { submitMessage(draft, useGitHubContext) },
+            sending = sending,
+            enabled = !chatMaintenance,
+            placeholder = if (creatorMode) "Pede ajustes, versões ou ideias…" else "Escreve tua ideia…",
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        )
     }
         if (projectFactoryMounted) {
             val initialProfile = runCatching { ProjectProfile.valueOf(projectFactoryProfile) }
@@ -1137,78 +1132,7 @@ private fun ChatScreen(
         )
     }
 }
-@Composable
-private fun MessageBubble(message: ChatMessageEntity) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val isUser = message.role == "user"
-    val isError = message.role == "assistant_error"
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(if (isUser) 0.90f else 1f),
-            shape = RoundedCornerShape(16.dp),
-            color = when {
-                isUser -> MaterialTheme.colorScheme.primaryContainer
-                isError -> MaterialTheme.colorScheme.errorContainer
-                else -> MaterialTheme.colorScheme.surfaceVariant
-            },
-        ) {
-            Column(
-                Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        when {
-                            isUser -> "Você"
-                            isError -> "Aviso"
-                            else -> message.provider ?: "Núcleo AI"
-                        },
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    IconButton(
-                        onClick = {
-                            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
-                                as android.content.ClipboardManager
-                            clipboard.setPrimaryClip(
-                                android.content.ClipData.newPlainText("Mensagem Núcleo AI", message.content),
-                            )
-                            Toast.makeText(context, "Mensagem copiada", Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier.size(30.dp),
-                    ) {
-                        Icon(
-                            Icons.Outlined.ContentCopy,
-                            contentDescription = "Copiar mensagem",
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-                SelectionContainer {
-                    Text(
-                        text = formatChatMarkdown(message.content, MaterialTheme.colorScheme.primary),
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 13.sp,
-                            lineHeight = 19.sp,
-                            letterSpacing = 0.05.sp,
-                        ),
-                    )
-                }
-            }
-        }
-    }
-}
+
 @Composable
 private fun ProjectsScreen(projects: List<ProjectEntity>, onAdd: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
