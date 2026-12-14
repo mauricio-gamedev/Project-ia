@@ -8,12 +8,13 @@ internal data class ProviderFailureDisposition(
     val cooldownMillis: Long,
 )
 
-/** Consistent per-route failure classification, including the second attempt without JSON mode. */
+/** Consistent per-route failure classification, including the second attempt without optional parameters. */
 internal object ProviderFailurePolicy {
     private const val DEFAULT_QUOTA_COOLDOWN_SECONDS = 300L
     private const val MAX_COOLDOWN_SECONDS = 3_600L
     private const val AUTH_COOLDOWN_MILLIS = 15 * 60 * 1_000L
-    private const val TRANSIENT_COOLDOWN_MILLIS = 45 * 1_000L
+    private const val TRANSIENT_COOLDOWN_MILLIS = 20 * 1_000L
+    private const val INCOMPATIBLE_RESPONSE_COOLDOWN_MILLIS = 30 * 1_000L
     private const val ROUTE_CONFIGURATION_COOLDOWN_MILLIS = 2 * 60 * 1_000L
 
     fun classify(error: Exception): ProviderFailureDisposition = when (error) {
@@ -26,7 +27,7 @@ internal object ProviderFailurePolicy {
         else -> ProviderFailureDisposition(
             reason = "resposta inválida ou falha de compatibilidade",
             retryable = false,
-            cooldownMillis = ROUTE_CONFIGURATION_COOLDOWN_MILLIS,
+            cooldownMillis = INCOMPATIBLE_RESPONSE_COOLDOWN_MILLIS,
         )
     }
 

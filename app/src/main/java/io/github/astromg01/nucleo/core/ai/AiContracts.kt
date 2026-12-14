@@ -39,6 +39,8 @@ data class AiResponse(
     val text: String,
     val providerName: String,
     val modelName: String,
+    /** Optional user-visible note, for example when an optional capability had to be downgraded. */
+    val notice: String? = null,
 )
 
 interface AiProvider {
@@ -83,4 +85,11 @@ class ModelRoutingException(
     message: String,
 ) : IllegalStateException(message) {
     val isRetryable: Boolean = failures.any { it.retryable }
+
+    /** True when every failure was a model that refused image/PDF input, so a text-only retry makes sense. */
+    val visionUnsupported: Boolean = failures.isNotEmpty() && failures.any { it.reason.contains(VISION_MARKER) }
+
+    companion object {
+        const val VISION_MARKER = "entrada visual"
+    }
 }
