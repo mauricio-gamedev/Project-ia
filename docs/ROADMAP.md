@@ -35,9 +35,12 @@ This roadmap distinguishes implemented capabilities from proposals. Check curren
 - [ ] Broader static diagnostics and dependency/license analysis for generated source.
 - [ ] More comprehensive remote-build failure, cancellation, and artifact-recovery tests.
 
-## M3 — Validation and robustness (next priorities)
+## M3 — Validation and robustness (partially implemented in alpha)
 
 - [ ] Broaden Room persistence, activity recreation, revoked-permission, and interrupted-request regression tests.
+- [x] Add a private chat attachment workspace with bounded text/ZIP inspection, image/PDF inputs, and no code execution.
+- [x] Add an opt-in provider reasoning-effort request with explicit compatibility errors.
+- [x] Tie OkHttp calls to coroutine cancellation and reuse a shared bounded connection pool.
 - [ ] Test provider success, invalid responses, HTTP 401/403/429/500, and timeouts.
 - [ ] Improve per-route diagnostics and quota/cooldown visibility without exposing provider data.
 - [ ] Add safer controls for viewing, exporting, and deleting local chat memories/history.

@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
@@ -325,9 +326,11 @@ internal fun ChatComposer(
     sending: Boolean,
     enabled: Boolean,
     placeholder: String,
+    hasAttachments: Boolean = false,
+    onAttach: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val canSend = enabled && !sending && draft.isNotBlank()
+    val canSend = enabled && !sending && (draft.isNotBlank() || hasAttachments)
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
@@ -338,6 +341,13 @@ internal fun ChatComposer(
             modifier = Modifier.padding(start = 6.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
+            IconButton(
+                onClick = onAttach,
+                enabled = enabled && !sending,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(Icons.Outlined.Add, contentDescription = "Anexar arquivos")
+            }
             TextField(
                 value = draft,
                 onValueChange = onDraftChange,

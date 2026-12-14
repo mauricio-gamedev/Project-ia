@@ -26,7 +26,7 @@ class AppContainer(application: Application) {
         application,
         AppDatabase::class.java,
         "nucleo-local.db",
-    ).build()
+    ).addMigrations(AppDatabase.MIGRATION_1_2).build()
 
     val providerPreferences = ProviderPreferences(application)
     val secretStore = SecretStore(application)

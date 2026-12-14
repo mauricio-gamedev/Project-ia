@@ -4,6 +4,8 @@ package io.github.astromg01.nucleo.core.ai
 data class AiMessage(
     val role: String,
     val content: String,
+    /** Base64 data URLs for images/PDF pages. Text-only turns keep this list empty. */
+    val imageDataUrls: List<String> = emptyList(),
 )
 
 enum class AiTaskType {
@@ -14,6 +16,13 @@ enum class AiTaskType {
     CODE_REPAIR,
 }
 
+/** Optional provider-side reasoning effort. It is a request hint, not a guarantee. */
+enum class AiReasoningEffort(val apiValue: String) {
+    LOW("low"),
+    MEDIUM("medium"),
+    HIGH("high"),
+}
+
 data class AiRequest(
     val messages: List<AiMessage>,
     val temperature: Double = 0.2,
@@ -22,6 +31,8 @@ data class AiRequest(
     val jsonObjectMode: Boolean = false,
     /** Used to pick an appropriate route and preserve task context during failover. */
     val taskType: AiTaskType = AiTaskType.CHAT,
+    /** Set only when the user explicitly requests deeper reasoning for this turn. */
+    val reasoningEffort: AiReasoningEffort? = null,
 )
 
 data class AiResponse(
@@ -46,6 +57,9 @@ class LocalModelUnavailableException : IllegalStateException(
 )
 
 class ProviderConfigurationException(message: String) : IllegalStateException(message)
+
+/** A sanitized indication that a configured model does not accept an optional input feature. */
+class ProviderCapabilityException(message: String) : IllegalStateException(message)
 
 /** A provider status error with a deliberately sanitized user-facing message. */
 class ProviderHttpException(

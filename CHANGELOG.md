@@ -2,6 +2,22 @@
 
 All notable project changes are documented here. Dates use ISO-style calendar dates.
 
+## 0.10.0-alpha — 2026-12-13
+
+### Chat tools, attachments and reasoning effort
+- Add a private chat attachment workspace for images, PDFs, ZIP archives, text, and source/document files. Imports are copied to app-private storage with file-count and size limits.
+- Inspect ZIP entries and bounded text previews without extracting archive paths to disk or executing scripts/binaries. PDF pages are rendered locally as images for compatible vision models.
+- Send image/PDF page inputs using OpenAI-compatible image content parts; text and archive previews are included as explicitly untrusted user data. A model that rejects visual input reports a capability error instead of silently dropping the attachment.
+- Add an optional per-turn “Pensar mais” control. When selected, the router passes `reasoning_effort=high` to compatible providers and reports when configured models reject the option; no hidden chain-of-thought is exposed.
+- Use a shared bounded OkHttp dispatcher/connection pool and cancellable asynchronous calls so interrupted requests release network resources.
+- Add Room version 2 attachment metadata with a non-destructive 1→2 migration and cascading cleanup when a conversation is deleted.
+- Preserve application ID and stable signing identity; bump to versionCode 17.
+
+### Validation
+- Add tests for safe ZIP inspection limits, archive path traversal rejection, multimodal request payloads, reasoning-effort payload selection, and context-budget preservation of image inputs.
+- CI and device validation are required before treating the new APK as a completed release.
+
+
 
 ## 0.9.0-alpha — 2026-11-23
 

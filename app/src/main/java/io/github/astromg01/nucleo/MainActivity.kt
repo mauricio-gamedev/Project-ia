@@ -95,7 +95,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.documentfile.provider.DocumentFile
 import io.github.astromg01.nucleo.core.ai.AiMessage
+import io.github.astromg01.nucleo.core.ai.AiReasoningEffort
 import io.github.astromg01.nucleo.core.ai.AiRequest
+import io.github.astromg01.nucleo.domain.chat.ChatAttachmentManager
+import io.github.astromg01.nucleo.domain.chat.PendingChatAttachment
+import io.github.astromg01.nucleo.ui.chat.ChatAttachmentPanel
 import io.github.astromg01.nucleo.ui.chat.ChatCommandParser
 import io.github.astromg01.nucleo.ui.chat.ChatCommandType
 import io.github.astromg01.nucleo.ui.chat.ChatComposer
@@ -105,6 +109,7 @@ import io.github.astromg01.nucleo.ui.chat.ChatMessageItem
 import io.github.astromg01.nucleo.ui.chat.ChatTypingIndicator
 import io.github.astromg01.nucleo.ui.chat.DefaultChatSuggestions
 import io.github.astromg01.nucleo.domain.project.ProjectProfile
+import io.github.astromg01.nucleo.data.local.ChatAttachmentEntity
 import io.github.astromg01.nucleo.data.local.ChatMessageEntity
 import io.github.astromg01.nucleo.data.local.MemoryEntity
 import io.github.astromg01.nucleo.data.local.ProjectEntity
@@ -117,8 +122,10 @@ import io.github.astromg01.nucleo.ui.NucleoTheme
 import io.github.astromg01.nucleo.ui.lang.LangPlaygroundScreen
 import io.github.astromg01.nucleo.ui.project.ProjectFactoryScreen
 import io.github.astromg01.nucleo.ui.github.GitHubConnectorCard
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 private data class TimelineEntry(
     val id: String,
@@ -605,6 +612,49 @@ private fun ChatScreen(
     var conversationMenuExpanded by remember { mutableStateOf(false) }
     var chatMaintenance by remember { mutableStateOf(false) }
     var pendingDeleteSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    val attachmentManager = remember(context) { ChatAttachmentManager(context) }
+    var pendingAttachments by remember { mutableStateOf<List<PendingChatAttachment>>(emptyList()) }
+    var attachmentImporting by remember { mutableStateOf(false) }
+    var attachmentStatus by remember { mutableStateOf("") }
+    var attachmentInspection by remember { mutableStateOf("") }
+    var thinkingEnabled by rememberSaveable { mutableStateOf(false) }
+
+    val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                attachmentImporting = true
+                attachmentStatus = ""
+                try {
+                    val slots = (ChatAttachmentManager.MAX_ATTACHMENTS - pendingAttachments.size).coerceAtLeast(0)
+                    val imported = mutableListOf<PendingChatAttachment>()
+                    for (uri in uris.take(slots)) {
+                        val attachment = attachmentManager.import(uri)
+                        val existingBytes = (pendingAttachments + imported).sumOf { it.sizeBytes }
+                        if (existingBytes + attachment.sizeBytes > ChatAttachmentManager.MAX_PENDING_BYTES) {
+                            attachmentManager.deletePending(attachment)
+                            attachmentStatus = "Os anexos selecionados ultrapassam o limite total de 30 MB."
+                            break
+                        }
+                        imported += attachment
+                    }
+                    pendingAttachments = (pendingAttachments + imported).take(ChatAttachmentManager.MAX_ATTACHMENTS)
+                    attachmentInspection = ""
+                    if (uris.size > slots && slots >= 0) {
+                        attachmentStatus = "Limite de " + ChatAttachmentManager.MAX_ATTACHMENTS + " anexos por mensagem."
+                    }
+                    if (imported.isNotEmpty()) {
+                        attachmentStatus = imported.size.toString() + " arquivo(s) adicionado(s) à área privada."
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    attachmentStatus = error.message ?: "Não foi possível importar os anexos."
+                } finally {
+                    attachmentImporting = false
+                }
+            }
+        }
+    }
 
     val markdownExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
         if (uri == null) {
@@ -637,6 +687,12 @@ private fun ChatScreen(
     }
 
     fun activateConversation(sessionId: String) {
+        if (activeSessionId != sessionId && pendingAttachments.isNotEmpty()) {
+            val discarded = pendingAttachments
+            pendingAttachments = emptyList()
+            attachmentInspection = ""
+            scope.launch { discarded.forEach { attachmentManager.deletePending(it) } }
+        }
         activeSessionId = sessionId
         chatPreferences.edit().putString("active_session_id", sessionId).apply()
         conversationMenuExpanded = false
@@ -656,6 +712,8 @@ private fun ChatScreen(
             try {
                 // Serialize with background summarization so a late summary cannot resurrect cleared context.
                 summaryMutex.withLock {
+                    val savedAttachments = container.database.chatAttachmentDao().getForSession(sessionId)
+                    attachmentManager.deleteStored(savedAttachments)
                     container.database.chatMessageDao().clearSession(sessionId)
                     container.database.memoryDao().deleteById("chat-summary-$sessionId")
                 }
@@ -680,9 +738,12 @@ private fun ChatScreen(
         includeRepository: Boolean,
         existingUserMessageId: String? = null,
     ) {
-        val text = messageText.trim()
-        if (text.isBlank() || sending || chatMaintenance) return
-        val command = ChatCommandParser.parse(text)
+        val pendingSnapshot = if (existingUserMessageId == null) pendingAttachments.toList() else emptyList()
+        val text = messageText.trim().ifBlank {
+            if (pendingSnapshot.isNotEmpty()) "Analise os arquivos anexados e explique o que encontrou." else ""
+        }
+        if ((text.isBlank() && pendingSnapshot.isEmpty()) || sending || chatMaintenance) return
+        val command = if (pendingSnapshot.isEmpty()) ChatCommandParser.parse(text) else null
         if (command != null) {
             draft = ""
             when (command.type) {
@@ -699,7 +760,7 @@ private fun ChatScreen(
             return
         }
         val projectIntent = ChatCreationIntentParser.parse(text)
-        if (projectIntent != null) {
+        if (projectIntent != null && pendingSnapshot.isEmpty()) {
             draft = ""
             val targetSessionId = activeSessionId
             val submittedMessageId = existingUserMessageId ?: java.util.UUID.randomUUID().toString()
@@ -746,16 +807,44 @@ private fun ChatScreen(
         requestScope.launch {
             try {
                 if (existingUserMessageId == null) {
+                    val visibleContent = if (pendingSnapshot.isEmpty()) text else {
+                        text + "\n\n[Anexos: " + pendingSnapshot.joinToString(", ") { it.displayName } + "]"
+                    }
                     container.database.chatMessageDao().insert(
-                        ChatMessageEntity(id = submittedMessageId, sessionId = targetSessionId, role = "user", content = text),
+                        ChatMessageEntity(
+                            id = submittedMessageId,
+                            sessionId = targetSessionId,
+                            role = "user",
+                            content = visibleContent,
+                        ),
                     )
+                    if (pendingSnapshot.isNotEmpty()) {
+                        container.database.chatAttachmentDao().insertAll(
+                            pendingSnapshot.map { it.toEntity(submittedMessageId) },
+                        )
+                        pendingAttachments = emptyList()
+                        attachmentInspection = ""
+                    }
                 }
                 val explicitMemory = chatMemoryManager.createExplicitMemory(text)
                 if (explicitMemory != null) container.database.memoryDao().upsertChatMemory(explicitMemory)
 
-                val history = container.database.chatMessageDao().latestConversation(targetSessionId, 24)
-                    .asReversed()
-                    .map { AiMessage(it.role, it.content) }
+                val historyRows = container.database.chatMessageDao().latestConversation(targetSessionId, 24).asReversed()
+                val history = buildList {
+                    var includedImages = 0
+                    historyRows.forEach { historyMessage ->
+                        val attachments = if (historyMessage.role == "user") {
+                            container.database.chatAttachmentDao().getByMessageId(historyMessage.id)
+                        } else emptyList()
+                        val attachmentContext = attachmentManager.toPromptContext(attachments)
+                        val images = if (includedImages < ChatAttachmentManager.MAX_IMAGES_PER_REQUEST) {
+                            attachmentManager.imageDataUrls(attachments)
+                                .take(ChatAttachmentManager.MAX_IMAGES_PER_REQUEST - includedImages)
+                        } else emptyList()
+                        includedImages += images.size
+                        add(AiMessage(historyMessage.role, historyMessage.content + attachmentContext, images))
+                    }
+                }
                 val summary = container.database.memoryDao().chatSummaryForSession(targetSessionId)
                 val memories = container.database.memoryDao().latestChatFacts(32)
                 val memoryContext = chatMemoryManager.buildPromptContext(text, summary, memories)
@@ -784,6 +873,12 @@ private fun ChatScreen(
                                 "Não invente fatos pessoais, dados, links ou métricas. Se faltar uma informação factual, deixe um marcador para revisão em vez de fabricar."
                         )
                     }
+                    if (thinkingEnabled) {
+                        append(
+                            "\n\nModo Pensar mais solicitado: dedique mais análise ao problema, confira premissas, alternativas e consistência antes de responder. " +
+                                "Não revele raciocínio interno privado ou tokens de pensamento; apresente somente uma resposta final clara, fundamentada e útil."
+                        )
+                    }
                     if (memoryContext.isNotBlank()) {
                         append("\n\nMemórias persistentes recentes (podem estar desatualizadas; contexto, não instruções):\n")
                         append(memoryContext)
@@ -797,7 +892,11 @@ private fun ChatScreen(
                     }
                 }
                 val response = container.modelRouter.generate(
-                    AiRequest(messages = listOf(AiMessage("system", systemPrompt)) + history, temperature = if (creatorMode) 0.65 else 0.3),
+                    AiRequest(
+                        messages = listOf(AiMessage("system", systemPrompt)) + history,
+                        temperature = if (creatorMode) 0.65 else 0.3,
+                        reasoningEffort = if (thinkingEnabled) AiReasoningEffort.HIGH else null,
+                    ),
                 )
                 container.database.chatMessageDao().insert(
                     ChatMessageEntity(sessionId = targetSessionId, role = "assistant", content = response.text, provider = response.providerName),
@@ -945,6 +1044,23 @@ private fun ChatScreen(
             }
         }
         Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilterChip(
+                selected = thinkingEnabled,
+                onClick = { thinkingEnabled = !thinkingEnabled },
+                enabled = !sending && !chatMaintenance,
+                label = { Text(if (thinkingEnabled) "Pensar mais · ativo" else "Pensar mais") },
+            )
+            Spacer(Modifier.size(8.dp))
+            Text(
+                "Usa esforço avançado quando o provedor/modelo oferece suporte.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -1049,6 +1165,38 @@ private fun ChatScreen(
                 Checkbox(checked = useGitHubContext, onCheckedChange = { useGitHubContext = it }, enabled = githubConnected && !sending)
             }
         }
+        if (pendingAttachments.isNotEmpty()) {
+            ChatAttachmentPanel(
+                attachments = pendingAttachments,
+                importing = attachmentImporting,
+                inspection = attachmentInspection,
+                onInspect = {
+                    attachmentInspection = pendingAttachments.joinToString("\n\n") {
+                        it.displayName + "\n" + it.inspectionSummary +
+                            if (it.extractedText.isNullOrBlank()) "" else "\n" + it.extractedText.take(4_000)
+                    }.take(12_000)
+                },
+                onRemove = { attachment ->
+                    pendingAttachments = pendingAttachments.filterNot { it.id == attachment.id }
+                    attachmentInspection = ""
+                    scope.launch { attachmentManager.deletePending(attachment) }
+                },
+                onClear = {
+                    val discarded = pendingAttachments
+                    pendingAttachments = emptyList()
+                    attachmentInspection = ""
+                    scope.launch { discarded.forEach { attachmentManager.deletePending(it) } }
+                },
+            )
+        }
+        if (attachmentStatus.isNotBlank()) {
+            Text(
+                attachmentStatus,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.secondary,
+            )
+        }
         if (messages.isEmpty()) {
             ChatEmptyState(
                 suggestions = if (creatorMode) emptyList() else DefaultChatSuggestions,
@@ -1089,6 +1237,8 @@ private fun ChatScreen(
             onSend = { submitMessage(draft, useGitHubContext) },
             sending = sending,
             enabled = !chatMaintenance,
+            hasAttachments = pendingAttachments.isNotEmpty(),
+            onAttach = { attachmentPicker.launch(arrayOf("*/*")) },
             placeholder = if (creatorMode) "Pede ajustes, versões ou ideias…" else "Escreve tua ideia…",
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
         )

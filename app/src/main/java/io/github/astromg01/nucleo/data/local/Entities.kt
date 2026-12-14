@@ -2,6 +2,7 @@ package io.github.astromg01.nucleo.data.local
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import java.util.UUID
@@ -65,6 +66,32 @@ data class ChatMessageEntity(
     val role: String,
     val content: String,
     val provider: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+    tableName = "chat_attachments",
+    foreignKeys = [
+        ForeignKey(
+            entity = ChatMessageEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["messageId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["messageId"])],
+)
+data class ChatAttachmentEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val messageId: String,
+    val displayName: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val kind: String,
+    /** Generated file name inside app-private filesDir/chat-attachments; never a user path. */
+    val storageName: String,
+    val extractedText: String? = null,
+    val inspectionSummary: String = "",
     val createdAt: Long = System.currentTimeMillis(),
 )
 

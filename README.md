@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/mauricio-gamedev/Project-ia/actions/workflows/android-ci.yml"><img alt="Android CI" src="https://github.com/mauricio-gamedev/Project-ia/actions/workflows/android-ci.yml/badge.svg?branch=main"></a>
-  <img alt="Version" src="https://img.shields.io/badge/version-0.9.0--alpha-orange">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.10.0--alpha-orange">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Android-green">
   <img alt="Language" src="https://img.shields.io/badge/language-Kotlin-purple">
   <img alt="License" src="https://img.shields.io/badge/license-All%20rights%20reserved-lightgrey">
@@ -18,7 +18,7 @@ Núcleo AI is a source-visible, proprietary Android application designed to brin
 
 ## Highlights
 
-- **Context-aware chat:** persistent conversation history, recent-turn continuity, a durable conversation summary, and locally stored facts/preferences that the user explicitly asks the app to remember.
+- **Context-aware chat:** persistent conversation history, recent-turn continuity, a durable conversation summary, locally stored facts/preferences, multimodal file attachments, safe ZIP/PDF inspection, and an optional provider-side reasoning-effort request.
 - **Chat-first creation:** use the conversation for ordinary assistance, content creation, and explicit project-building requests; the chat opens the relevant creation workflow without a separate creator mode.
 - **Configurable AI providers:** OpenAI-compatible chat-completions endpoints, separately encrypted credentials, alternative routes, quota-aware fallback, cooldowns, and context-budget handoff.
 - **GitHub OAuth Device Flow:** authorize without pasting a personal access token into the app; store access/refresh tokens and pending device authorization data using Android Keystore-backed encryption.

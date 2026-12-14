@@ -98,10 +98,25 @@ class ModelRouter(
                 return response
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (error: ProviderCapabilityException) {
+                lastFailure = error
+                failures += ProviderRouteFailure(route.providerName, error.message ?: "recurso de entrada não suportado")
+                continue
             } catch (error: ProviderHttpException) {
+                if (error.statusCode == 400 && routeRequest.reasoningEffort != null) {
+                    lastFailure = error
+                    failures += ProviderRouteFailure(
+                        route.providerName,
+                        "este modelo/provedor não aceitou o parâmetro do modo Pensar mais",
+                    )
+                    continue
+                }
                 // Some compatible providers reject JSON mode. Retry once without the optional
-                // parameter, but classify the second failure—not the initial HTTP 400—if fallback fails.
-                if (error.statusCode == 400 && routeRequest.jsonObjectMode) {
+                // parameter, but never strip image or reasoning inputs during compatibility fallback.
+                if (error.statusCode == 400 && routeRequest.jsonObjectMode &&
+                    routeRequest.reasoningEffort == null &&
+                    routeRequest.messages.none { it.imageDataUrls.isNotEmpty() }
+                ) {
                     try {
                         val compatibleResponse = OpenAiCompatibleProvider(route, key)
                             .generate(routeRequest.copy(jsonObjectMode = false))
@@ -138,7 +153,13 @@ class ModelRouter(
         val details = failures.take(MAX_FAILURE_DETAILS)
             .joinToString("; ") { "${it.providerName}: ${it.reason}" }
         val extra = if (failures.size > MAX_FAILURE_DETAILS) "; e mais ${failures.size - MAX_FAILURE_DETAILS} rota(s)" else ""
-        val message = "Nenhum modelo configurado conseguiu atender esta solicitação. $details$extra"
+        val thinkingUnsupported = failures.any { it.reason.contains("Pensar mais") }
+        val visionUnsupported = failures.any { it.reason.contains("entrada visual") }
+        val message = when {
+            thinkingUnsupported -> "Os modelos configurados não aceitaram o modo Pensar mais nesta solicitação. Desative a opção ou configure um modelo compatível. $details$extra"
+            visionUnsupported -> "Nenhum modelo configurado aceitou os anexos visuais. Escolha um modelo com visão ou reduza os anexos. $details$extra"
+            else -> "Nenhum modelo configurado conseguiu atender esta solicitação. $details$extra"
+        }
         val routingFailure = ModelRoutingException(failures, message)
         lastFailure?.let(routingFailure::addSuppressed)
         throw routingFailure

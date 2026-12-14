@@ -56,6 +56,23 @@ class AiContextManagerTest {
         assertEquals(request, manager.fit(request, maxInputChars = 2_000))
     }
 
+    @Test
+    fun preservesImageInputsAndReasoningEffortWhenContextFits() {
+        val image = "data:image/jpeg;base64,AAAA"
+        val request = AiRequest(
+            messages = listOf(
+                AiMessage("system", "rules"),
+                AiMessage("user", "Analise a imagem", listOf(image)),
+            ),
+            reasoningEffort = AiReasoningEffort.HIGH,
+        )
+
+        val fitted = manager.fit(request, maxInputChars = 20_000)
+
+        assertEquals(listOf(image), fitted.messages.last().imageDataUrls)
+        assertEquals(AiReasoningEffort.HIGH, fitted.reasoningEffort)
+    }
+
     private fun estimate(messages: List<AiMessage>): Int =
-        messages.sumOf { it.role.length + it.content.length + 8 }
+        messages.sumOf { it.role.length + it.content.length + it.imageDataUrls.size * 6_000 + 8 }
 }

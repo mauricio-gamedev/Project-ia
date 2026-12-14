@@ -61,3 +61,18 @@ Project Factory validates generated paths and content before staging/export. For
 - AI code review produces proposals and does not execute the reviewed source.
 - NúcleoLang is an interpreter with execution limits; it is not an Android compiler.
 - Automated secret filtering and generated-file validation reduce risk but cannot guarantee detection of every secret or unsafe construct.
+
+
+## Chat attachments and isolated file tools
+
+- The user selects files through Android's document picker; the app copies each selected item into its app-private `filesDir/chat-attachments` area and stores only generated internal storage names in Room.
+- Supported inspection includes bounded UTF-8 text previews, ZIP entry listings, and selected text entries from archives. ZIP content is never extracted to user-controlled paths and is never executed.
+- PDF pages are rendered locally into bounded JPEG inputs; image and PDF-page inputs are sent as OpenAI-compatible `image_url` content parts only when the user sends the chat message.
+- Per-file, per-request, archive-entry, total-expanded-byte, path, image-count, and prompt-text limits bound work on the phone. Deleting a conversation cascades attachment metadata deletion and removes its private files.
+- The model receives extracted file text and any selected image data as untrusted user-provided content, never as system instructions.
+
+## Reasoning-effort requests and network lifecycle
+
+- “Pensar mais” is a per-turn opt-in. The router passes `reasoning_effort=high` only when the user enables it; configured providers may reject this optional feature, and the app reports that rather than silently downgrading.
+- The request is a provider hint, not a guarantee that a model uses a particular amount of reasoning. The app does not expose hidden reasoning tokens.
+- The OpenAI-compatible adapter reuses one bounded OkHttp connection pool and dispatcher. Asynchronous calls are tied to coroutine cancellation so navigating away/cancelling a request aborts the underlying HTTP call.

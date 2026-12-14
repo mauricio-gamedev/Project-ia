@@ -14,7 +14,7 @@ Expected local output after a successful build:
 
 The GitHub build adapter removes only its own abandoned source ZIP, artifact ZIP, and built-APK cache files older than seven days before a new build. Partial/unverified APK output is deleted on build failure; a checksum-verified APK is retained until the UI saves or discards it.
 
-The app package ID is io.github.astromg01.nucleo. `main` remains at 0.7.1-alpha / versionCode 11. PR #8 carries the 0.9.0-alpha / versionCode 16 chat-first creation candidate; its exact-head CI and device validation must be checked before distribution.
+The app package ID is io.github.astromg01.nucleo. `main` remains at 0.7.1-alpha / versionCode 11. PR #8 carries the 0.10.0-alpha / versionCode 17 chat-first creation candidate; its exact-head CI and device validation must be checked before distribution.
 
 ## Reference validation
 
@@ -33,3 +33,5 @@ Before distributing a build, install the exact APK on a device, verify the signi
 
 An opt-in repair setting can request up to two AI correction/rebuild cycles after a completed Gradle failure. It requires both existing permissions: source/diagnostic sharing with the AI provider and upload/build consent for the selected private GitHub repository. The app does not retry network or authorization failures as code defects. Each revised source tree is structurally validated before the next build, and the original remains available until a candidate passes the remote APK and checksum checks.
 
+
+The 0.10.0-alpha line adds private chat attachments, safe archive inspection, optional image/PDF inputs, a per-turn reasoning-effort request, and cancellable shared HTTP networking. See the changelog and security model for boundaries and limits.

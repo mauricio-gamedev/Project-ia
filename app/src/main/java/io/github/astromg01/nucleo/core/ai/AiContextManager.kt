@@ -73,12 +73,16 @@ class AiContextManager {
         messages.sumOf(::messageCost)
 
     private fun messageCost(message: AiMessage): Int =
-        message.role.length + message.content.length + ROLE_OVERHEAD
+        message.role.length + message.content.length +
+            message.imageDataUrls.size.coerceAtMost(MAX_IMAGES_PER_MESSAGE) * IMAGE_CONTEXT_COST +
+            ROLE_OVERHEAD
 
     class ContextBudgetExceededException(message: String) : IllegalArgumentException(message)
 
     private companion object {
         const val ROLE_OVERHEAD = 8
         const val MIN_CONTEXT_CHARS = 2_000
+        private const val IMAGE_CONTEXT_COST = 6_000
+        private const val MAX_IMAGES_PER_MESSAGE = 4
     }
 }

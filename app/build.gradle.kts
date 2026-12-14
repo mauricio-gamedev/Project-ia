@@ -25,8 +25,8 @@ android {
         applicationId = "io.github.astromg01.nucleo"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "0.9.0-alpha"
+        versionCode = 17
+        versionName = "0.10.0-alpha"
         vectorDrawables.useSupportLibrary = true
     }
 

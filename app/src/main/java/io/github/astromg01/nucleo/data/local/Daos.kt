@@ -125,3 +125,21 @@ interface ChatMessageDao {
     @Query("DELETE FROM chat_messages WHERE sessionId = :sessionId")
     suspend fun clearSession(sessionId: String)
 }
+
+
+@Dao
+interface ChatAttachmentDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAll(attachments: List<ChatAttachmentEntity>)
+
+    @Query("SELECT * FROM chat_attachments WHERE messageId = :messageId ORDER BY createdAt ASC")
+    suspend fun getByMessageId(messageId: String): List<ChatAttachmentEntity>
+
+    @Query("""
+        SELECT chat_attachments.*
+        FROM chat_attachments
+        INNER JOIN chat_messages ON chat_messages.id = chat_attachments.messageId
+        WHERE chat_messages.sessionId = :sessionId
+    """)
+    suspend fun getForSession(sessionId: String): List<ChatAttachmentEntity>
+}
