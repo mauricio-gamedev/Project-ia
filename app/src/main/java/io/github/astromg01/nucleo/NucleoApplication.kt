@@ -9,6 +9,7 @@ import io.github.astromg01.nucleo.core.ai.ModelRouter
 import io.github.astromg01.nucleo.core.security.SecretStore
 import io.github.astromg01.nucleo.data.local.AppDatabase
 import io.github.astromg01.nucleo.data.settings.ProviderPreferences
+import io.github.astromg01.nucleo.data.settings.RouteHealthStore
 import io.github.astromg01.nucleo.domain.task.TaskCoordinator
 
 class NucleoApplication : Application() {
@@ -26,10 +27,11 @@ class AppContainer(application: Application) {
         application,
         AppDatabase::class.java,
         "nucleo-local.db",
-    ).build()
+    ).addMigrations(AppDatabase.MIGRATION_1_2).build()
 
     val providerPreferences = ProviderPreferences(application)
     val secretStore = SecretStore(application)
+    val routeHealth = RouteHealthStore(application)
 
     /** Becomes a llama.cpp / MediaPipe / other Android runtime adapter in a later milestone. */
     val localModelRuntime: LocalModelRuntime = object : LocalModelRuntime {
@@ -38,6 +40,6 @@ class AppContainer(application: Application) {
             throw LocalModelUnavailableException()
     }
 
-    val modelRouter = ModelRouter(localModelRuntime, providerPreferences, secretStore)
+    val modelRouter = ModelRouter(localModelRuntime, providerPreferences, secretStore, healthRecorder = routeHealth)
     val taskCoordinator = TaskCoordinator(application, database)
 }

@@ -3,7 +3,7 @@ package io.github.astromg01.nucleo.core.ai
 import io.github.astromg01.nucleo.core.security.SecretStore
 import io.github.astromg01.nucleo.data.settings.ProviderConfiguration
 import io.github.astromg01.nucleo.data.settings.ProviderPreferences
-import java.io.IOException
+import io.github.astromg01.nucleo.data.settings.RouteHealthRecorder
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -11,14 +11,20 @@ import kotlinx.coroutines.CancellationException
  *
  * This is quota-aware failover, not a promise of unlimited free inference. Only configured
  * routes/keys are used; keys are read from Android Keystore-backed SecretStore. Context is
- * fitted to each route before sending, and transient/quota failures cause a persisted cooldown.
+ * fitted to each route before sending. Quick transient failures are retried once on the same
+ * route; other failures cause a persisted cooldown and failover. If every route is cooling
+ * down, the one whose wait ends first is probed so the user is never stuck behind a stale timer.
  */
 class ModelRouter(
     private val localRuntime: LocalModelRuntime,
     private val providerPreferences: ProviderPreferences,
     private val secretStore: SecretStore,
     private val contextManager: AiContextManager = AiContextManager(),
+    private val healthRecorder: RouteHealthRecorder? = null,
 ) {
+    private data class Candidate(val route: ProviderConfiguration, val key: String, val cooldownUntil: Long)
+    private data class Degraded(val request: AiRequest, val notice: String?)
+
     suspend fun generate(request: AiRequest): AiResponse {
         if (localRuntime.isReady()) {
             try {
@@ -40,8 +46,8 @@ class ModelRouter(
         }
 
         val failures = mutableListOf<ProviderRouteFailure>()
-        val ready = mutableListOf<Pair<ProviderConfiguration, String>>()
-        val coolingDown = mutableListOf<Pair<ProviderConfiguration, Long>>()
+        val ready = mutableListOf<Candidate>()
+        val coolingDown = mutableListOf<Candidate>()
         val now = System.currentTimeMillis()
 
         for (route in orderedRoutes) {
@@ -56,34 +62,25 @@ class ModelRouter(
                 continue
             }
             val cooldownUntil = providerPreferences.cooldownUntilMillis(route.id)
-            if (cooldownUntil > now) {
-                coolingDown += route to cooldownUntil
-                continue
-            }
-            ready += route to key
+            val candidate = Candidate(route, key, cooldownUntil)
+            if (cooldownUntil > now) coolingDown += candidate else ready += candidate
         }
 
         if (ready.isEmpty()) {
-            if (coolingDown.isNotEmpty()) {
-                val earliest = coolingDown.minOf { it.second }
-                val waitSeconds = ((earliest - now).coerceAtLeast(0L) + 999L) / 1_000L
-                coolingDown.forEach { (route, until) ->
-                    val seconds = ((until - now).coerceAtLeast(0L) + 999L) / 1_000L
-                    failures += ProviderRouteFailure(route.providerName, "em cooldown por mais ${seconds}s", retryable = true)
-                }
+            if (coolingDown.isEmpty()) {
                 throw ModelRoutingException(
                     failures,
-                    "Todas as rotas com chave válida estão temporariamente em espera. Tente novamente em aproximadamente ${waitSeconds}s ou configure outro provedor.",
+                    "Nenhuma rota de IA está pronta. Confira as configurações e adicione pelo menos uma chave de API válida.",
                 )
             }
-            throw ModelRoutingException(
-                failures,
-                "Nenhuma rota de IA está pronta. Confira as configurações e adicione pelo menos uma chave de API válida.",
-            )
+            // Probe instead of failing: a provider that is still limited answers fast and is re-marked.
+            ready += coolingDown.minBy { it.cooldownUntil }
         }
 
         var lastFailure: Exception? = null
-        for ((route, key) in ready) {
+        for (candidate in ready) {
+            val route = candidate.route
+            val key = candidate.key
             val routeRequest = try {
                 contextManager.fit(request, route.contextWindowChars)
             } catch (error: AiContextManager.ContextBudgetExceededException) {
@@ -93,76 +90,80 @@ class ModelRouter(
             }
 
             try {
-                val response = OpenAiCompatibleProvider(route, key).generate(routeRequest)
-                providerPreferences.clearCooldown(route.id)
-                return response
+                return call(route, key, routeRequest)
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (error: ProviderCapabilityException) {
+                lastFailure = error
+                failures += ProviderRouteFailure(route.providerName, error.message ?: "recurso de entrada não suportado")
             } catch (error: ProviderHttpException) {
-                // Some compatible providers reject JSON mode. Retry this route once without the
-                // optional parameter before deciding it has failed.
-                if (error.statusCode == 400 && routeRequest.jsonObjectMode) {
+                lastFailure = error
+                val degraded = if (error.statusCode in PARAMETER_REJECTION_CODES) degrade(routeRequest) else null
+                if (degraded == null) {
+                    recordFailure(route, error, failures)
+                } else {
+                    // The route may only dislike an optional parameter: retry once without it, keeping
+                    // images and the task intact, and tell the caller what was downgraded.
                     try {
-                        val compatibleResponse = OpenAiCompatibleProvider(route, key)
-                            .generate(routeRequest.copy(jsonObjectMode = false))
-                        providerPreferences.clearCooldown(route.id)
-                        return compatibleResponse
+                        return call(route, key, degraded.request).copy(notice = degraded.notice)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
-                    } catch (compatibilityError: Exception) {
-                        lastFailure = compatibilityError
-                        val retryable = compatibilityError is IOException ||
-                            (compatibilityError is ProviderHttpException &&
-                                (compatibilityError.statusCode == 408 || compatibilityError.statusCode == 429 ||
-                                    compatibilityError.statusCode in 500..599))
-                        failures += ProviderRouteFailure(
-                            route.providerName,
-                            "a tentativa sem modo JSON também falhou",
-                            retryable = retryable,
-                        )
+                    } catch (second: Exception) {
+                        lastFailure = second
+                        recordFailure(route, second, failures)
                     }
                 }
-                lastFailure = error
-                failures += ProviderRouteFailure(
-                    route.providerName,
-                    "HTTP ${error.statusCode}",
-                    retryable = error.statusCode == 408 || error.statusCode == 429 || error.statusCode in 500..599,
-                )
-                val cooldownMillis = when {
-                    error.statusCode == 429 ->
-                        ((error.retryAfterSeconds ?: DEFAULT_QUOTA_COOLDOWN_SECONDS).coerceIn(1L, MAX_COOLDOWN_SECONDS)) * 1_000L
-                    error.statusCode == 401 || error.statusCode == 403 -> AUTH_COOLDOWN_MILLIS
-                    error.statusCode == 408 || error.statusCode in 500..599 -> TRANSIENT_COOLDOWN_MILLIS
-                    else -> ROUTE_CONFIGURATION_COOLDOWN_MILLIS
-                }
-                providerPreferences.markCooldown(route.id, System.currentTimeMillis() + cooldownMillis)
-            } catch (error: IOException) {
-                lastFailure = error
-                failures += ProviderRouteFailure(route.providerName, "falha de rede ou timeout", retryable = true)
-                providerPreferences.markCooldown(route.id, System.currentTimeMillis() + TRANSIENT_COOLDOWN_MILLIS)
             } catch (error: Exception) {
-                lastFailure = error
                 // Keep the reason generic: provider bodies may contain private prompts or credentials.
-                failures += ProviderRouteFailure(route.providerName, "resposta inválida ou falha de compatibilidade")
-                providerPreferences.markCooldown(route.id, System.currentTimeMillis() + ROUTE_CONFIGURATION_COOLDOWN_MILLIS)
+                lastFailure = error
+                recordFailure(route, error, failures)
             }
         }
 
         val details = failures.take(MAX_FAILURE_DETAILS)
             .joinToString("; ") { "${it.providerName}: ${it.reason}" }
         val extra = if (failures.size > MAX_FAILURE_DETAILS) "; e mais ${failures.size - MAX_FAILURE_DETAILS} rota(s)" else ""
-        val message = "Nenhum modelo configurado conseguiu atender esta solicitação. $details$extra"
+        val visionUnsupported = failures.any { it.reason.contains(ModelRoutingException.VISION_MARKER) }
+        val message = if (visionUnsupported) {
+            "Nenhum modelo configurado aceitou os anexos visuais. Escolha um modelo com visão ou reduza os anexos. $details$extra"
+        } else {
+            "Nenhum modelo configurado conseguiu atender esta solicitação. $details$extra"
+        }
         val routingFailure = ModelRoutingException(failures, message)
         lastFailure?.let(routingFailure::addSuppressed)
         throw routingFailure
     }
 
+    private suspend fun call(route: ProviderConfiguration, key: String, request: AiRequest): AiResponse {
+        val startedAt = System.currentTimeMillis()
+        val response = TransientRetry.run { OpenAiCompatibleProvider(route, key).generate(request) }
+        providerPreferences.clearCooldown(route.id)
+        healthRecorder?.onSuccess(route.id, System.currentTimeMillis() - startedAt)
+        return response
+    }
+
+    private fun recordFailure(
+        route: ProviderConfiguration,
+        error: Exception,
+        failures: MutableList<ProviderRouteFailure>,
+    ) {
+        val disposition = ProviderFailurePolicy.classify(error)
+        failures += ProviderRouteFailure(route.providerName, disposition.reason, disposition.retryable)
+        providerPreferences.markCooldown(route.id, System.currentTimeMillis() + disposition.cooldownMillis)
+        healthRecorder?.onFailure(route.id, disposition.reason)
+    }
+
+    /** Drops optional request parameters a route rejected. Images and the task are never removed. */
+    private fun degrade(request: AiRequest): Degraded? {
+        if (request.reasoningEffort == null && !request.jsonObjectMode) return null
+        val notice = if (request.reasoningEffort != null) REASONING_FALLBACK_NOTICE else null
+        return Degraded(request.copy(reasoningEffort = null, jsonObjectMode = false), notice)
+    }
+
     private companion object {
-        const val DEFAULT_QUOTA_COOLDOWN_SECONDS = 300L
-        const val MAX_COOLDOWN_SECONDS = 3_600L
-        const val AUTH_COOLDOWN_MILLIS = 15 * 60 * 1_000L
-        const val TRANSIENT_COOLDOWN_MILLIS = 45 * 1_000L
-        const val ROUTE_CONFIGURATION_COOLDOWN_MILLIS = 2 * 60 * 1_000L
         const val MAX_FAILURE_DETAILS = 4
+        val PARAMETER_REJECTION_CODES = setOf(400, 422)
+        const val REASONING_FALLBACK_NOTICE =
+            "Este modelo não aceitou o parâmetro nativo de raciocínio; usei instruções de análise mais profunda no próprio pedido."
     }
 }

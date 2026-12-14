@@ -38,3 +38,12 @@ The GitHub connector communicates with GitHub's API to authorize the session, li
 ## Reporting issues
 
 Do not disclose vulnerabilities or credentials in public Issues. Follow [SECURITY.md](../SECURITY.md) for responsible reporting.
+
+
+## Chat attachment handling
+
+- Selected items are copied into the app-private attachment directory; user-supplied file names are display metadata only and are never used as storage paths.
+- Attachment imports are capped per file and per pending message. ZIP inspection is read-only, rejects absolute/traversal paths, caps entry count and expanded bytes, and never extracts to disk or executes contained code.
+- Text previews are bounded. Images are sent as base64 data URLs only when the user submits the message; PDF pages are rendered locally into bounded image inputs. The selected remote AI provider receives these file contents when processing the message.
+- Unsupported binary formats remain local and are identified as unsupported rather than executed or uploaded as opaque binaries.
+- “Pensar mais” sends an optional provider parameter only for the explicitly requested turn. Provider incompatibility is surfaced; credentials and hidden model reasoning are not exposed.
